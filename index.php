@@ -3,7 +3,6 @@ session_start();
 require_once 'includes/header.php';
 require_once 'config/database.php';
 
-// Redirect jika belum login
 if (!is_logged_in()) {
     redirect('login.php');
 }
@@ -11,60 +10,92 @@ if (!is_logged_in()) {
 $database = new Database();
 $db = $database->getConnection();
 
-// Statistik dashboard
 try {
-    // Total buku
+    // Global stats for everyone (Total Books)
     $query = "SELECT COUNT(*) as total, SUM(quantity_total) as total_quantity, SUM(quantity_available) as available_quantity FROM items WHERE is_active = 1";
     $stmt = $db->prepare($query);
     $stmt->execute();
     $book_stats = $stmt->fetch();
-    
-    // Total peminjaman aktif
-    $query = "SELECT COUNT(*) as total FROM loans WHERE status = 'dipinjam'";
-    $stmt = $db->prepare($query);
-    $stmt->execute();
-    $active_loans = $stmt->fetch();
-    
-    // Total pengembalian hari ini
-    $query = "SELECT COUNT(*) as total FROM returns WHERE DATE(return_date) = CURDATE()";
-    $stmt = $db->prepare($query);
-    $stmt->execute();
-    $today_returns = $stmt->fetch();
-    
-    // Total user
-    $query = "SELECT COUNT(*) as total FROM users WHERE is_active = 1";
-    $stmt = $db->prepare($query);
-    $stmt->execute();
-    $total_users = $stmt->fetch();
-    
-    // Peminjaman yang jatuh tempo hari ini
-    $query = "SELECT l.*, i.title, u.full_name FROM loans l 
-              JOIN items i ON l.item_id = i.id 
-              JOIN users u ON l.user_id = u.id 
-              WHERE l.due_date = CURDATE() AND l.status = 'dipinjam'";
-    $stmt = $db->prepare($query);
-    $stmt->execute();
-    $due_today = $stmt->fetchAll();
-    
-    // Peminjaman terlambat
-    $query = "SELECT l.*, i.title, u.full_name, DATEDIFF(CURDATE(), l.due_date) as late_days 
-              FROM loans l 
-              JOIN items i ON l.item_id = i.id 
-              JOIN users u ON l.user_id = u.id 
-              WHERE l.due_date < CURDATE() AND l.status = 'dipinjam'";
-    $stmt = $db->prepare($query);
-    $stmt->execute();
-    $overdue_loans = $stmt->fetchAll();
-    
-    // Data untuk chart peminjaman 7 hari terakhir
-    $query = "SELECT DATE(loan_date) as date, COUNT(*) as count 
-              FROM loans 
-              WHERE loan_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
-              GROUP BY DATE(loan_date)
-              ORDER BY date";
-    $stmt = $db->prepare($query);
-    $stmt->execute();
-    $loan_chart_data = $stmt->fetchAll();
+
+    if (has_role('admin')) {
+        // Admin: All stats
+        $query = "SELECT COUNT(*) as total FROM loans WHERE status = 'dipinjam'";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $active_loans = $stmt->fetch();
+        
+        $query = "SELECT COUNT(*) as total FROM returns WHERE DATE(return_date) = CURDATE()";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $today_returns = $stmt->fetch();
+        
+        $query = "SELECT COUNT(*) as total FROM users WHERE is_active = 1";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $total_users = $stmt->fetch();
+        
+        $query = "SELECT l.*, i.title, u.full_name FROM loans l 
+                  JOIN items i ON l.item_id = i.id 
+                  JOIN users u ON l.user_id = u.id 
+                  WHERE l.due_date = CURDATE() AND l.status = 'dipinjam'";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $due_today = $stmt->fetchAll();
+        
+        $query = "SELECT l.*, i.title, u.full_name, DATEDIFF(CURDATE(), l.due_date) as late_days 
+                  FROM loans l 
+                  JOIN items i ON l.item_id = i.id 
+                  JOIN users u ON l.user_id = u.id 
+                  WHERE l.due_date < CURDATE() AND l.status = 'dipinjam'";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $overdue_loans = $stmt->fetchAll();
+        
+        $query = "SELECT DATE(loan_date) as date, COUNT(*) as count 
+                  FROM loans 
+                  WHERE loan_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
+                  GROUP BY DATE(loan_date)
+                  ORDER BY date";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $loan_chart_data = $stmt->fetchAll();
+    } else {
+        // User: My stats
+        $user_id = $_SESSION['user_id'];
+        
+        $query = "SELECT COUNT(*) as total FROM loans WHERE user_id = ? AND status = 'dipinjam'";
+        $stmt = $db->prepare($query);
+        $stmt->execute([$user_id]);
+        $my_active_loans = $stmt->fetch()['total'];
+        
+        $query = "SELECT COUNT(*) as total FROM loans WHERE user_id = ? AND status = 'dikembalikan'";
+        $stmt = $db->prepare($query);
+        $stmt->execute([$user_id]);
+        $my_returned_loans = $stmt->fetch()['total'];
+        
+        $query = "SELECT l.*, i.title, i.barcode, DATEDIFF(CURDATE(), l.due_date) as late_days
+                  FROM loans l 
+                  JOIN items i ON l.item_id = i.id 
+                  WHERE l.user_id = ? AND l.due_date < CURDATE() AND l.status = 'dipinjam'";
+        $stmt = $db->prepare($query);
+        $stmt->execute([$user_id]);
+        $my_overdue = $stmt->fetchAll();
+        
+        $query = "SELECT l.*, i.title, i.barcode, i.author
+                  FROM loans l 
+                  JOIN items i ON l.item_id = i.id 
+                  WHERE l.user_id = ? AND l.status = 'dipinjam'
+                  ORDER BY l.due_date ASC";
+        $stmt = $db->prepare($query);
+        $stmt->execute([$user_id]);
+        $my_current_loans = $stmt->fetchAll();
+        
+        // Recent additions
+        $query = "SELECT * FROM items WHERE is_active = 1 ORDER BY created_at DESC LIMIT 4";
+        $stmt = $db->prepare($query);
+        $stmt->execute();
+        $new_books = $stmt->fetchAll();
+    }
     
 } catch (PDOException $e) {
     die("Error: " . $e->getMessage());
@@ -76,26 +107,24 @@ try {
     <p class="text-gray-600 mt-1">Selamat datang, <?php echo htmlspecialchars($_SESSION['full_name']); ?>!</p>
 </div>
 
-<!-- Statistics Cards -->
+<?php if (has_role('admin')): ?>
 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-    <!-- Total Books -->
     <div class="bg-white rounded-lg shadow-md p-6 card-hover">
         <div class="flex items-center">
-            <div class="p-3 rounded-full bg-blue-100 text-blue-600">
+            <div class="p-3 rounded-full bg-indigo-100 text-indigo-600">
                 <i class="fas fa-book text-2xl"></i>
             </div>
             <div class="ml-4">
                 <p class="text-sm font-medium text-gray-600">Total Buku</p>
                 <p class="text-2xl font-bold text-gray-900"><?php echo number_format($book_stats['total']); ?></p>
-                <p class="text-xs text-gray-500"><?php echo number_format($book_stats['available_quantity']); ?> tersedia</p>
+                <p class="text-xs text-gray-500"><?php echo number_format($book_stats['available_quantity'] ?? 0); ?> tersedia</p>
             </div>
         </div>
     </div>
 
-    <!-- Active Loans -->
     <div class="bg-white rounded-lg shadow-md p-6 card-hover">
         <div class="flex items-center">
-            <div class="p-3 rounded-full bg-yellow-100 text-yellow-600">
+            <div class="p-3 rounded-full bg-amber-100 text-amber-600">
                 <i class="fas fa-hand-holding text-2xl"></i>
             </div>
             <div class="ml-4">
@@ -106,10 +135,9 @@ try {
         </div>
     </div>
 
-    <!-- Today's Returns -->
     <div class="bg-white rounded-lg shadow-md p-6 card-hover">
         <div class="flex items-center">
-            <div class="p-3 rounded-full bg-green-100 text-green-600">
+            <div class="p-3 rounded-full bg-emerald-100 text-emerald-600">
                 <i class="fas fa-undo text-2xl"></i>
             </div>
             <div class="ml-4">
@@ -120,10 +148,9 @@ try {
         </div>
     </div>
 
-    <!-- Total Users -->
     <div class="bg-white rounded-lg shadow-md p-6 card-hover">
         <div class="flex items-center">
-            <div class="p-3 rounded-full bg-purple-100 text-purple-600">
+            <div class="p-3 rounded-full bg-fuchsia-100 text-fuchsia-600">
                 <i class="fas fa-users text-2xl"></i>
             </div>
             <div class="ml-4">
@@ -135,42 +162,39 @@ try {
     </div>
 </div>
 
-<!-- Charts and Tables -->
 <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
-    <!-- Loan Chart -->
     <div class="bg-white rounded-lg shadow-md p-6">
         <h3 class="text-lg font-semibold text-gray-900 mb-4">
-            <i class="fas fa-chart-line mr-2 text-blue-600"></i>
+            <i class="fas fa-chart-line mr-2 text-indigo-600"></i>
             Peminjaman 7 Hari Terakhir
         </h3>
         <div id="loanChart" style="height: 300px;"></div>
     </div>
 
-    <!-- Quick Actions -->
     <div class="bg-white rounded-lg shadow-md p-6">
         <h3 class="text-lg font-semibold text-gray-900 mb-4">
-            <i class="fas fa-bolt mr-2 text-yellow-600"></i>
+            <i class="fas fa-bolt mr-2 text-amber-600"></i>
             Aksi Cepat
         </h3>
         <div class="space-y-3">
-            <a href="items.php?action=add" class="flex items-center p-3 bg-blue-50 rounded-lg hover:bg-blue-100 transition-colors">
-                <i class="fas fa-plus text-blue-600 mr-3"></i>
+            <a href="items.php?action=add" class="flex items-center p-3 bg-indigo-50 rounded-lg hover:bg-indigo-100 transition-colors">
+                <i class="fas fa-plus text-indigo-600 mr-3"></i>
                 <div>
                     <p class="font-medium text-gray-900">Tambah Buku Baru</p>
                     <p class="text-sm text-gray-600">Masukkan buku ke dalam inventaris</p>
                 </div>
             </a>
             
-            <a href="loans.php?action=add" class="flex items-center p-3 bg-yellow-50 rounded-lg hover:bg-yellow-100 transition-colors">
-                <i class="fas fa-hand-holding text-yellow-600 mr-3"></i>
+            <a href="loans.php?action=add" class="flex items-center p-3 bg-amber-50 rounded-lg hover:bg-amber-100 transition-colors">
+                <i class="fas fa-hand-holding text-amber-600 mr-3"></i>
                 <div>
                     <p class="font-medium text-gray-900">Proses Peminjaman</p>
                     <p class="text-sm text-gray-600">Catat peminjaman baru</p>
                 </div>
             </a>
             
-            <a href="returns.php?action=add" class="flex items-center p-3 bg-green-50 rounded-lg hover:bg-green-100 transition-colors">
-                <i class="fas fa-undo text-green-600 mr-3"></i>
+            <a href="returns.php?action=add" class="flex items-center p-3 bg-emerald-50 rounded-lg hover:bg-emerald-100 transition-colors">
+                <i class="fas fa-undo text-emerald-600 mr-3"></i>
                 <div>
                     <p class="font-medium text-gray-900">Proses Pengembalian</p>
                     <p class="text-sm text-gray-600">Catat pengembalian buku</p>
@@ -180,20 +204,18 @@ try {
     </div>
 </div>
 
-<!-- Alerts and Notifications -->
 <div class="space-y-6">
-    <!-- Due Today -->
     <?php if (count($due_today) > 0): ?>
-    <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+    <div class="bg-amber-50 border border-amber-200 rounded-lg p-4">
         <div class="flex items-start">
-            <i class="fas fa-exclamation-triangle text-yellow-600 mt-1 mr-3"></i>
+            <i class="fas fa-exclamation-triangle text-amber-600 mt-1 mr-3"></i>
             <div class="flex-1">
-                <h4 class="font-medium text-yellow-800 mb-2">
+                <h4 class="font-medium text-amber-800 mb-2">
                     Peringatan Jatuh Tempo Hari Ini (<?php echo count($due_today); ?>)
                 </h4>
                 <div class="space-y-2">
                     <?php foreach ($due_today as $loan): ?>
-                    <div class="text-sm text-yellow-700">
+                    <div class="text-sm text-amber-700">
                         <strong><?php echo htmlspecialchars($loan['title']); ?></strong> - 
                         <?php echo htmlspecialchars($loan['full_name']); ?> 
                         <span class="text-xs">(<?php echo format_date($loan['due_date']); ?>)</span>
@@ -205,18 +227,17 @@ try {
     </div>
     <?php endif; ?>
 
-    <!-- Overdue Loans -->
     <?php if (count($overdue_loans) > 0): ?>
-    <div class="bg-red-50 border border-red-200 rounded-lg p-4">
+    <div class="bg-rose-50 border border-rose-200 rounded-lg p-4">
         <div class="flex items-start">
-            <i class="fas fa-exclamation-circle text-red-600 mt-1 mr-3"></i>
+            <i class="fas fa-exclamation-circle text-rose-600 mt-1 mr-3"></i>
             <div class="flex-1">
-                <h4 class="font-medium text-red-800 mb-2">
+                <h4 class="font-medium text-rose-800 mb-2">
                     Peminjaman Terlambat (<?php echo count($overdue_loans); ?>)
                 </h4>
                 <div class="space-y-2">
                     <?php foreach ($overdue_loans as $loan): ?>
-                    <div class="text-sm text-red-700">
+                    <div class="text-sm text-rose-700">
                         <strong><?php echo htmlspecialchars($loan['title']); ?></strong> - 
                         <?php echo htmlspecialchars($loan['full_name']); ?> 
                         <span class="text-xs font-bold">(<?php echo $loan['late_days']; ?> hari terlambat)</span>
@@ -230,7 +251,6 @@ try {
 </div>
 
 <script>
-// Loan Chart
 const loanData = <?php echo json_encode($loan_chart_data); ?>;
 const dates = loanData.map(item => item.date);
 const counts = loanData.map(item => parseInt(item.count));
@@ -241,15 +261,192 @@ const trace = {
     type: 'scatter',
     mode: 'lines+markers',
     line: {
-        color: '#3b82f6',
+        color: '#4f46e5',
         width: 3
     },
     marker: {
-        color: '#3b82f6',
+        color: '#4f46e5',
         size: 8
     },
     fill: 'tonexty',
-    fillcolor: 'rgba(59, 130, 246, 0.1)'
+    fillcolor: 'rgba(79, 70, 229, 0.1)'
+};
+
+const layout = {
+    title: {
+        text: '',
+        font: { size: 16 }
+    },
+    xaxis: {
+        title: 'Tanggal',
+        showgrid: true,
+        gridcolor: '#f3f4f6'
+    },
+    yaxis: {
+        title: 'Jumlah Peminjaman',
+        showgrid: true,
+        gridcolor: '#f3f4f6'
+    },
+    plot_bgcolor: 'rgba(0,0,0,0)',
+    paper_bgcolor: 'rgba(0,0,0,0)',
+    margin: { t: 20, r: 20, b: 50, l: 50 },
+    font: { family: 'Inter, sans-serif' }
+};
+
+Plotly.newPlot('loanChart', [trace], layout, {
+    responsive: true,
+    displayModeBar: false
+});
+</script>
+
+<?php else: ?>
+<!-- User Dashboard -->
+<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow-md p-6 card-hover">
+        <div class="flex items-center">
+            <div class="p-3 rounded-full bg-indigo-100 text-indigo-600">
+                <i class="fas fa-book text-2xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-sm font-medium text-gray-600">Total Buku</p>
+                <p class="text-2xl font-bold text-gray-900"><?php echo number_format($book_stats['total']); ?></p>
+                <p class="text-xs text-gray-500"><?php echo number_format($book_stats['available_quantity'] ?? 0); ?> tersedia</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow-md p-6 card-hover">
+        <div class="flex items-center">
+            <div class="p-3 rounded-full bg-amber-100 text-amber-600">
+                <i class="fas fa-book-reader text-2xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-sm font-medium text-gray-600">Pinjaman Saya</p>
+                <p class="text-2xl font-bold text-gray-900"><?php echo number_format($my_active_loans); ?></p>
+                <p class="text-xs text-gray-500">Sedang dipinjam</p>
+            </div>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow-md p-6 card-hover">
+        <div class="flex items-center">
+            <div class="p-3 rounded-full bg-emerald-100 text-emerald-600">
+                <i class="fas fa-check-circle text-2xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-sm font-medium text-gray-600">Dikembalikan</p>
+                <p class="text-2xl font-bold text-gray-900"><?php echo number_format($my_returned_loans); ?></p>
+                <p class="text-xs text-gray-500">Riwayat pengembalian</p>
+            </div>
+        </div>
+    </div>
+    
+    <div class="bg-white rounded-lg shadow-md p-6 card-hover">
+        <div class="flex items-center">
+            <div class="p-3 rounded-full bg-rose-100 text-rose-600">
+                <i class="fas fa-exclamation-circle text-2xl"></i>
+            </div>
+            <div class="ml-4">
+                <p class="text-sm font-medium text-gray-600">Terlambat</p>
+                <p class="text-2xl font-bold text-gray-900"><?php echo number_format(count($my_overdue)); ?></p>
+                <p class="text-xs text-gray-500">Mohon segera kembalikan</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+    <div class="bg-white rounded-lg shadow-md overflow-hidden">
+        <div class="p-4 border-b">
+            <h3 class="text-lg font-semibold text-gray-900">
+                <i class="fas fa-clock mr-2 text-indigo-600"></i>
+                Pinjaman Saat Ini
+            </h3>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="min-w-full divide-y divide-gray-200">
+                <thead class="bg-gray-50">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Buku</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Jatuh Tempo</th>
+                    </tr>
+                </thead>
+                <tbody class="bg-white divide-y divide-gray-200">
+                    <?php if (empty($my_current_loans)): ?>
+                    <tr>
+                        <td colspan="2" class="px-6 py-4 text-center text-sm text-gray-500">
+                            Tidak ada pinjaman aktif
+                        </td>
+                    </tr>
+                    <?php else: ?>
+                    <?php foreach ($my_current_loans as $loan): ?>
+                    <tr>
+                        <td class="px-6 py-4 whitespace-nowrap">
+                            <div class="text-sm font-medium text-gray-900"><?php echo htmlspecialchars($loan['title']); ?></div>
+                            <div class="text-xs text-gray-500"><?php echo htmlspecialchars($loan['barcode']); ?></div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                            <?php 
+                                $is_late = strtotime($loan['due_date']) < time();
+                                echo format_date($loan['due_date']); 
+                            ?>
+                            <?php if ($is_late): ?>
+                                <span class="text-rose-600 font-bold ml-1">!</span>
+                            <?php endif; ?>
+                        </td>
+                    </tr>
+                    <?php endforeach; ?>
+                    <?php endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="bg-white rounded-lg shadow-md overflow-hidden">
+        <div class="p-4 border-b flex justify-between items-center">
+            <h3 class="text-lg font-semibold text-gray-900">
+                <i class="fas fa-star mr-2 text-amber-600"></i>
+                Buku Terbaru
+            </h3>
+            <a href="items.php" class="text-sm text-indigo-600 hover:text-indigo-900">Lihat Semua</a>
+        </div>
+        <div class="divide-y divide-gray-200">
+            <?php foreach ($new_books as $book): ?>
+            <div class="p-4 hover:bg-gray-50 flex items-center justify-between">
+                <div>
+                    <h4 class="text-sm font-medium text-gray-900"><?php echo htmlspecialchars($book['title']); ?></h4>
+                    <p class="text-xs text-gray-500"><?php echo htmlspecialchars($book['author']); ?></p>
+                </div>
+                <a href="items.php?action=view&id=<?php echo $book['id']; ?>" class="text-gray-400 hover:text-gray-600">
+                    <i class="fas fa-chevron-right"></i>
+                </a>
+            </div>
+            <?php endforeach; ?>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
+<script>
+const loanData = <?php echo json_encode($loan_chart_data); ?>;
+const dates = loanData.map(item => item.date);
+const counts = loanData.map(item => parseInt(item.count));
+
+const trace = {
+    x: dates,
+    y: counts,
+    type: 'scatter',
+    mode: 'lines+markers',
+    line: {
+        color: '#4f46e5',
+        width: 3
+    },
+    marker: {
+        color: '#4f46e5',
+        size: 8
+    },
+    fill: 'tonexty',
+    fillcolor: 'rgba(79, 70, 229, 0.1)'
 };
 
 const layout = {
